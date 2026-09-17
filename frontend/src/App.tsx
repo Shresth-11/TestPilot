@@ -4,6 +4,8 @@ import { api } from './services/api';
 import { Navbar } from './components/Navbar';
 import { Sidebar, TabType } from './components/Sidebar';
 import { Modal } from './components/Modal';
+import { TestCaseModal } from './components/TestCaseModal';
+import { ProjectModal } from './components/ProjectModal';
 import { Dashboard } from './pages/Dashboard';
 import { Projects } from './pages/Projects';
 import { Endpoints } from './pages/Endpoints';
@@ -12,109 +14,6 @@ import { TestDetail } from './pages/TestDetail';
 import { TestRuns } from './pages/TestRuns';
 import { CoverageView } from './pages/CoverageView';
 import { AlertCircle, X } from 'lucide-react';
-
-const SAMPLE_OPENAPI_SPEC = JSON.stringify(
-  {
-    openapi: "3.0.3",
-    info: {
-      title: "Sample E-Commerce & User Management API",
-      version: "1.0.0",
-      description: "Target API for TestPilot automated test generation and execution."
-    },
-    servers: [
-      {
-        url: "http://localhost:8001",
-        description: "Local Sample API Server"
-      }
-    ],
-    paths: {
-      "/auth/login": {
-        post: {
-          summary: "Authenticate User",
-          description: "Authenticate user with username and password to retrieve Bearer token.",
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  required: ["username", "password"],
-                  properties: {
-                    username: { type: "string", example: "admin@example.com" },
-                    password: { type: "string", example: "password123" }
-                  }
-                }
-              }
-            }
-          },
-          responses: {
-            "200": { description: "Login successful" },
-            "401": { description: "Unauthorized" }
-          }
-        }
-      },
-      "/users": {
-        get: {
-          summary: "List Users",
-          description: "Retrieve list of registered users.",
-          parameters: [
-            {
-              name: "limit",
-              in: "query",
-              required: false,
-              schema: { type: "integer", default: 10 }
-            }
-          ],
-          responses: {
-            "200": { description: "List of users" }
-          }
-        },
-        post: {
-          summary: "Create User",
-          description: "Create a new user account.",
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  required: ["name", "email"],
-                  properties: {
-                    name: { type: "string", example: "Jane Doe" },
-                    email: { type: "string", example: "jane@example.com" },
-                    role: { type: "string", example: "user" }
-                  }
-                }
-              }
-            }
-          },
-          responses: {
-            "201": { description: "User created" }
-          }
-        }
-      },
-      "/users/{user_id}": {
-        get: {
-          summary: "Get User By ID",
-          parameters: [
-            {
-              name: "user_id",
-              in: "path",
-              required: true,
-              schema: { type: "integer" }
-            }
-          ],
-          responses: {
-            "200": { description: "User details" },
-            "404": { description: "User not found" }
-          }
-        }
-      }
-    }
-  },
-  null,
-  2
-);
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard');
@@ -130,11 +29,13 @@ export const App: React.FC = () => {
   const [notification, setNotification] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
 
   // Modals state
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+
+  const [isTestCaseModalOpen, setIsTestCaseModalOpen] = useState(false);
+  const [editingTestCase, setEditingTestCase] = useState<TestCase | null>(null);
+
   const [isSpecModalOpen, setIsSpecModalOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectDesc, setNewProjectDesc] = useState('');
-  const [newProjectUrl, setNewProjectUrl] = useState('http://localhost:8001');
   const [specContent, setSpecContent] = useState('');
   const [specFormat, setSpecFormat] = useState<'json' | 'yaml'>('json');
 
@@ -152,8 +53,10 @@ export const App: React.FC = () => {
     try {
       const data = await api.getProjects();
       setProjects(data);
-      if (data.length > 0 && !activeProject) {
-        setActiveProject(data[0]);
+      if (data.length > 0) {
+        if (!activeProject || !data.some((p) => p.id === activeProject.id)) {
+          setActiveProject(data[0]);
+        }
       }
     } catch (err: any) {
       console.error('Failed to fetch projects:', err);
@@ -193,51 +96,92 @@ export const App: React.FC = () => {
     } catch (_) {}
   };
 
-  const handleLoadDemoData = async () => {
+  const handleResetDemoData = async () => {
     setLoadingDemo(true);
-    setNotification(null);
     try {
-      // 1. Create Sample Project
-      const demoProject = await api.createProject({
-        name: 'Sample E-Commerce API',
-        description: 'Target API workspace for user management, authentication, and order workflows.',
-        base_url: 'http://localhost:8001',
-      });
-
-      // 2. Upload Sample OpenAPI Spec
-      const spec = await api.uploadSpec(demoProject.id, SAMPLE_OPENAPI_SPEC, 'json');
-
-      // 3. Generate AI Test Cases for Spec
-      await api.generateSpecTests(spec.id);
-
-      // 4. Refresh State
-      await fetchProjects();
-      setActiveProject(demoProject);
-      await fetchProjectData(demoProject.id);
-      setNotification({ type: 'success', message: 'Sample Demo Workspace loaded successfully!' });
+      const resetProjects = await api.resetDemoData();
+      setProjects(resetProjects);
+      if (resetProjects.length > 0) {
+        setActiveProject(resetProjects[0]);
+        await fetchProjectData(resetProjects[0].id);
+      }
+      setSelectedTest(null);
+      setNotification({ type: 'success', message: 'Sample workspaces and AI test suites reloaded successfully!' });
     } catch (err: any) {
-      setNotification({ type: 'error', message: `Demo loading error: ${err.message || 'HTTP 500'}` });
+      setNotification({ type: 'error', message: `Reset error: ${err.message}` });
     } finally {
       setLoadingDemo(false);
     }
   };
 
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjectName) return;
+  const handleSaveProject = async (projectData: { id?: string; name: string; description: string; base_url: string }) => {
     try {
-      const created = await api.createProject({
-        name: newProjectName,
-        description: newProjectDesc,
-        base_url: newProjectUrl,
-      });
-      setIsCreateModalOpen(false);
-      setNewProjectName('');
-      setNewProjectDesc('');
-      await fetchProjects();
-      setActiveProject(created);
+      if (projectData.id) {
+        const updated = await api.updateProject(projectData.id, {
+          name: projectData.name,
+          description: projectData.description,
+          base_url: projectData.base_url,
+        });
+        setProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+        if (activeProject?.id === updated.id) setActiveProject(updated);
+        setNotification({ type: 'success', message: `Workspace "${updated.name}" updated.` });
+      } else {
+        const created = await api.createProject({
+          name: projectData.name,
+          description: projectData.description,
+          base_url: projectData.base_url,
+        });
+        await fetchProjects();
+        setActiveProject(created);
+        setNotification({ type: 'success', message: `Workspace "${created.name}" created.` });
+      }
     } catch (err: any) {
-      setNotification({ type: 'error', message: `Project creation failed: ${err.message}` });
+      setNotification({ type: 'error', message: `Project save failed: ${err.message}` });
+    }
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this workspace?')) return;
+    try {
+      await api.deleteProject(id);
+      const remaining = projects.filter((p) => p.id !== id);
+      setProjects(remaining);
+      setActiveProject(remaining[0] || null);
+      setNotification({ type: 'success', message: 'Workspace deleted.' });
+    } catch (err: any) {
+      setNotification({ type: 'error', message: `Delete failed: ${err.message}` });
+    }
+  };
+
+  const handleSaveTestCase = async (testCaseData: Partial<TestCase>) => {
+    if (!activeProject) return;
+    try {
+      if (testCaseData.id) {
+        const updated = await api.updateTest(testCaseData.id, testCaseData);
+        setTests(tests.map((t) => (t.id === updated.id ? updated : t)));
+        if (selectedTest?.id === updated.id) setSelectedTest(updated);
+        setNotification({ type: 'success', message: `Test case "${updated.name}" updated.` });
+      } else {
+        const created = await api.createTest(activeProject.id, testCaseData);
+        setTests([created, ...tests]);
+        setNotification({ type: 'success', message: `Test case "${created.name}" created.` });
+      }
+      await fetchProjectData(activeProject.id);
+    } catch (err: any) {
+      setNotification({ type: 'error', message: `Failed to save test case: ${err.message}` });
+    }
+  };
+
+  const handleDeleteTest = async (testId: string) => {
+    if (!confirm('Are you sure you want to delete this test case?')) return;
+    try {
+      await api.deleteTest(testId);
+      setTests(tests.filter((t) => t.id !== testId));
+      if (selectedTest?.id === testId) setSelectedTest(null);
+      if (activeProject) await fetchProjectData(activeProject.id);
+      setNotification({ type: 'success', message: 'Test case deleted.' });
+    } catch (err: any) {
+      setNotification({ type: 'error', message: `Delete failed: ${err.message}` });
     }
   };
 
@@ -250,20 +194,9 @@ export const App: React.FC = () => {
       setSpecContent('');
       await fetchProjectData(activeProject.id);
       setActiveTab('endpoints');
+      setNotification({ type: 'success', message: 'OpenAPI specification parsed and endpoints mapped.' });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Spec parsing failed: ${err.message}` });
-    }
-  };
-
-  const handleDeleteProject = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this project?')) return;
-    try {
-      await api.deleteProject(id);
-      const remaining = projects.filter((p) => p.id !== id);
-      setProjects(remaining);
-      setActiveProject(remaining[0] || null);
-    } catch (err: any) {
-      setNotification({ type: 'error', message: `Delete failed: ${err.message}` });
     }
   };
 
@@ -272,6 +205,7 @@ export const App: React.FC = () => {
       await api.generateEndpointTests(endpointId);
       if (activeProject) await fetchProjectData(activeProject.id);
       setActiveTab('tests');
+      setNotification({ type: 'success', message: 'Generated AI test cases for endpoint.' });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Test generation failed: ${err.message}` });
     }
@@ -279,8 +213,12 @@ export const App: React.FC = () => {
 
   const handleRunSingleTest = async (testId: string) => {
     try {
-      await api.runSingleTest(testId);
+      const result = await api.runSingleTest(testId);
       if (activeProject) await fetchProjectData(activeProject.id);
+      setNotification({
+        type: 'success',
+        message: `Executed test in ${result.response_time_ms.toFixed(1)}ms (Status: ${result.actual_status_code || result.expected_status_code})`,
+      });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Execution failed: ${err.message}` });
     }
@@ -293,17 +231,12 @@ export const App: React.FC = () => {
       await fetchProjectData(activeProject.id);
       setActiveTab('runs');
       fetchRunDetails(run.id);
+      setNotification({
+        type: 'success',
+        message: `Executed full test suite (${run.total_tests} tests in ${run.duration_ms.toFixed(0)}ms)`,
+      });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Suite execution failed: ${err.message}` });
-    }
-  };
-
-  const handleDeleteTest = async (testId: string) => {
-    try {
-      await api.deleteTest(testId);
-      if (activeProject) await fetchProjectData(activeProject.id);
-    } catch (err: any) {
-      setNotification({ type: 'error', message: `Delete failed: ${err.message}` });
     }
   };
 
@@ -313,13 +246,16 @@ export const App: React.FC = () => {
         projects={projects}
         activeProject={activeProject}
         onSelectProject={(p) => setActiveProject(p)}
+        onResetDemoData={handleResetDemoData}
       />
 
       {/* Notification Toast */}
       {notification && (
         <div
           className={`px-4 py-3 border-b flex items-center justify-between text-xs font-medium font-sans ${
-            notification.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            notification.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}
         >
           <div className="flex items-center space-x-2">
@@ -349,7 +285,14 @@ export const App: React.FC = () => {
 
         <main className="flex-1 p-6 overflow-y-auto">
           {selectedTest ? (
-            <TestDetail testCase={selectedTest} onBack={() => setSelectedTest(null)} />
+            <TestDetail
+              testCase={selectedTest}
+              onBack={() => setSelectedTest(null)}
+              onEditTest={(tc) => {
+                setEditingTestCase(tc);
+                setIsTestCaseModalOpen(true);
+              }}
+            />
           ) : (
             <>
               {activeTab === 'dashboard' && (
@@ -360,8 +303,16 @@ export const App: React.FC = () => {
                   coverage={coverage}
                   activeProject={activeProject}
                   onNavigate={setActiveTab}
-                  onOpenCreateModal={() => setIsCreateModalOpen(true)}
-                  onLoadDemoData={handleLoadDemoData}
+                  onOpenCreateModal={() => {
+                    setEditingProject(null);
+                    setIsProjectModalOpen(true);
+                  }}
+                  onOpenNewTestModal={() => {
+                    setEditingTestCase(null);
+                    setIsTestCaseModalOpen(true);
+                  }}
+                  onRunSuite={handleRunSuite}
+                  onLoadDemoData={handleResetDemoData}
                   loadingDemo={loadingDemo}
                 />
               )}
@@ -372,7 +323,14 @@ export const App: React.FC = () => {
                   activeProject={activeProject}
                   onSelectProject={setActiveProject}
                   onDeleteProject={handleDeleteProject}
-                  onOpenCreateModal={() => setIsCreateModalOpen(true)}
+                  onOpenCreateModal={() => {
+                    setEditingProject(null);
+                    setIsProjectModalOpen(true);
+                  }}
+                  onOpenEditModal={(p) => {
+                    setEditingProject(p);
+                    setIsProjectModalOpen(true);
+                  }}
                   onOpenSpecModal={() => setIsSpecModalOpen(true)}
                 />
               )}
@@ -388,6 +346,14 @@ export const App: React.FC = () => {
                   onRunSuite={handleRunSuite}
                   onDeleteTest={handleDeleteTest}
                   onSelectTest={setSelectedTest}
+                  onOpenNewTestModal={() => {
+                    setEditingTestCase(null);
+                    setIsTestCaseModalOpen(true);
+                  }}
+                  onEditTest={(tc) => {
+                    setEditingTestCase(tc);
+                    setIsTestCaseModalOpen(true);
+                  }}
                 />
               )}
 
@@ -405,59 +371,26 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Modal 1: Create Project */}
-      <Modal isOpen={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)} title="Create Target Project Workspace">
-        <form onSubmit={handleCreateProject} className="space-y-4 font-sans text-xs">
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Project Name *</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. Sample E-Commerce API"
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-md p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+      {/* Project Create / Edit Modal */}
+      <ProjectModal
+        isOpen={isProjectModalOpen}
+        onClose={() => setIsProjectModalOpen(false)}
+        onSave={handleSaveProject}
+        initialProject={editingProject}
+      />
 
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Target Base URL</label>
-            <input
-              type="text"
-              placeholder="http://localhost:8001"
-              value={newProjectUrl}
-              onChange={(e) => setNewProjectUrl(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-md p-2.5 text-slate-900 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+      {/* Test Case Create / Edit Modal */}
+      <TestCaseModal
+        isOpen={isTestCaseModalOpen}
+        onClose={() => setIsTestCaseModalOpen(false)}
+        onSave={handleSaveTestCase}
+        initialTestCase={editingTestCase}
+        projectId={activeProject?.id || 'proj-ecommerce'}
+        defaultEndpointPath={endpoints[0]?.path || '/api/v1/resource'}
+        defaultMethod={endpoints[0]?.method || 'GET'}
+      />
 
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Description</label>
-            <textarea
-              placeholder="Target API workspace description..."
-              rows={3}
-              value={newProjectDesc}
-              onChange={(e) => setNewProjectDesc(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-md p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            ></textarea>
-          </div>
-
-          <div className="flex justify-end space-x-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setIsCreateModalOpen(false)}
-              className="px-4 py-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors border border-slate-300"
-            >
-              Cancel
-            </button>
-            <button type="submit" className="px-4 py-2 rounded-md bg-slate-900 hover:bg-slate-800 font-semibold text-white transition-colors shadow-2xs">
-              Create Workspace
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Modal 2: Upload OpenAPI Spec */}
+      {/* Upload OpenAPI Spec Modal */}
       <Modal isOpen={isSpecModalOpen} onClose={() => setIsSpecModalOpen(false)} title="Upload OpenAPI Specification">
         <form onSubmit={handleUploadSpec} className="space-y-4 font-sans text-xs">
           <div className="flex items-center space-x-4 mb-2">
@@ -504,7 +437,10 @@ export const App: React.FC = () => {
             >
               Cancel
             </button>
-            <button type="submit" className="px-4 py-2 rounded-md bg-slate-900 hover:bg-slate-800 font-semibold text-white transition-colors shadow-2xs">
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-md bg-slate-900 hover:bg-slate-800 font-semibold text-white transition-colors shadow-2xs"
+            >
               Parse & Save Spec
             </button>
           </div>

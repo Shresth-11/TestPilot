@@ -29,3 +29,6 @@ build/
 
 # Screenshot outputs
 screenshots/
+scratch/
+*.pdf
+
