@@ -63,7 +63,7 @@ class QualityEvaluator:
             score -= 30.0
 
         # Category alignment
-        if test.category not in ("functional", "negative", "edge", "security"):
+        if test.category not in ("functional", "negative", "edge", "security", "ui"):
             score -= 25.0
 
         # Priority alignment

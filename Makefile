@@ -1,7 +1,7 @@
-.PHONY: dev test docker-up docker-down lint clean
+.PHONY: dev-backend dev-sample-api dev-frontend test lint
 
 dev-backend:
-	cd backend && uvicorn app.main:app --reload --port 8000
+	cd backend && ALLOW_LOCAL_TARGETS=true uvicorn app.main:app --reload --port 8000
 
 dev-sample-api:
 	uvicorn examples.sample_api.main:app --reload --port 8001
@@ -10,13 +10,7 @@ dev-frontend:
 	cd frontend && npm run dev
 
 test:
-	cd backend && pytest -o pythonpath=. -v
-
-docker-up:
-	docker compose up --build -d
-
-docker-down:
-	docker compose down -v
+	cd backend && ALLOW_LOCAL_TARGETS=false pytest -o pythonpath=. -v
 
 lint:
 	cd backend && ruff check app/

@@ -33,7 +33,17 @@ export const TestDetail: React.FC<TestDetailProps> = ({ testCase, onBack, onEdit
       setLastResult(res);
       await fetchEvaluation();
     } catch (err: any) {
-      console.error('Test run error:', err);
+      // Surface the failure (e.g. 404, server error) instead of silently doing nothing.
+      setLastResult({
+        test_id: testCase.id,
+        status: 'error',
+        expected_status_code: testCase.expected_status_code,
+        response_time_ms: 0,
+        assertions_passed: 0,
+        assertions_failed: 0,
+        error: err?.message || 'Test execution failed.',
+        executed_at: new Date().toISOString(),
+      });
     } finally {
       setRunning(false);
     }

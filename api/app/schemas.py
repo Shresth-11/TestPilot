@@ -57,7 +57,7 @@ class Assertion(BaseModel):
 class GeneratedTestCase(BaseModel):
     name: str
     description: str = ""
-    category: Literal["functional", "negative", "edge", "security"]
+    category: Literal["functional", "negative", "edge", "security", "ui"]
     method: str
     endpoint: str
     headers: dict[str, Any] = Field(default_factory=dict)
@@ -88,6 +88,9 @@ class TestCaseUpdate(BaseModel):
     query_params: dict[str, Any] | None = None
     path_params: dict[str, Any] | None = None
     body: dict[str, Any] | None = None
+    category: Literal["functional", "negative", "edge", "security", "ui"] | None = None
+    method: str | None = None
+    endpoint_path: str | None = None
     expected_status_code: int | None = None
     assertions: list[Assertion] | None = None
     priority: Literal["low", "medium", "high"] | None = None
@@ -175,6 +178,12 @@ class CoverageMetrics(BaseModel):
 
 class ProjectCreate(BaseModel):
     name: str
+    description: str | None = None
+    base_url: str | None = None
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = None
     description: str | None = None
     base_url: str | None = None
 

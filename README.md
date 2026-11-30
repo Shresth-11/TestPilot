@@ -56,8 +56,10 @@ python -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -e .[dev]
 
-# Start FastAPI server on port 8000
-uvicorn app.main:app --reload --port 8000
+# Start FastAPI server on port 8000.
+# ALLOW_LOCAL_TARGETS=true lets the runner call the sample API on localhost; it is off by default
+# so a public deployment can't be used to reach internal hosts (SSRF).
+ALLOW_LOCAL_TARGETS=true uvicorn app.main:app --reload --port 8000
 ```
 
 ### 2. Sample Target API (for self-testing)
@@ -79,20 +81,6 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ---
 
-## Running with Docker
-
-Bring up PostgreSQL, Redis, Backend, Frontend, and Sample API in containerized mode:
-
-```bash
-docker compose up --build
-```
-
-- Dashboard: [http://localhost:3000](http://localhost:3000)
-- Backend Swagger API Docs: [http://localhost:8000/api/docs](http://localhost:8000/api/docs)
-- Sample Target API Docs: [http://localhost:8001/docs](http://localhost:8001/docs)
-
----
-
 ## Self-Testing Workflow
 
 1. Go to [http://localhost:3000](http://localhost:3000).
@@ -107,10 +95,11 @@ docker compose up --build
 
 ## Automated Tests
 
-To run the Pytest unit and integration suite:
+To run the Pytest unit and integration suite (parser, SSRF guard, assertion engine, quality scoring, and end-to-end API flows against a throwaway SQLite database):
 
 ```bash
 cd backend
+pip install -e .[dev]
 pytest -o pythonpath=. -v
 ```
 

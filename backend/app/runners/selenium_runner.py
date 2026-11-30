@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import time
@@ -25,9 +26,14 @@ class SeleniumTestRunner(BaseRunner):
     """
 
     async def run(self, test_case: Any, base_url: str) -> TestExecutionResult:
+        # Selenium's API is blocking; running it on the event loop froze every other request
+        # (including the dashboard's polling) for the whole browser session.
+        return await asyncio.to_thread(self._run_sync, test_case, base_url)
+
+    def _run_sync(self, test_case: Any, base_url: str) -> TestExecutionResult:
         test_id = getattr(test_case, "id", "ui_test")
         workflow = getattr(test_case, "body", {}) or {}
-        steps = workflow.get("steps", [])
+        steps = workflow.get("steps", []) if isinstance(workflow, dict) else []
 
         if not steps:
             return TestExecutionResult(
@@ -70,6 +76,8 @@ class SeleniumTestRunner(BaseRunner):
                 expected = step.get("expected")
 
                 if action == "navigate":
+                    if not url:
+                        raise ValueError(f"Step {idx+1}: 'navigate' needs a url.")
                     target_url = url if url.startswith("http") else base_url.rstrip("/") + "/" + url.lstrip("/")
                     driver.get(target_url)
                 elif action == "input" and selector:
@@ -82,11 +90,13 @@ class SeleniumTestRunner(BaseRunner):
                 elif action == "assert_text" and selector:
                     elem = driver.find_element(By.CSS_SELECTOR, selector)
                     actual_text = elem.text
-                    if expected in actual_text:
+                    if str(expected or "") in actual_text:
                         assertions_passed += 1
                     else:
                         assertions_failed += 1
                         raise AssertionError(f"Step {idx+1}: Expected text '{expected}' in selector '{selector}', got '{actual_text}'")
+                else:
+                    raise ValueError(f"Step {idx+1}: unsupported action '{action}' or missing selector.")
 
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
             return TestExecutionResult(
@@ -131,15 +141,17 @@ class SeleniumTestRunner(BaseRunner):
                     pass
 
     def _simulate_ui_run(self, test_id: str, steps: list[dict], base_url: str) -> TestExecutionResult:
-        """Simulate UI workflow execution when headless Chrome is not available on host system."""
-        assertions_passed = sum(1 for s in steps if s.get("action") == "assert_text") or 1
+        """No Chrome on this host: report the UI test as skipped.
+
+        This used to return a hard-coded "passed" result, so UI tests always looked green
+        on any server without Chrome (including the hosted demo) even though nothing ran.
+        """
         return TestExecutionResult(
             test_id=test_id,
-            status="passed",
-            actual_status_code=200,
+            status="skipped",
             expected_status_code=200,
-            response_time_ms=120.0,
-            assertions_passed=assertions_passed,
+            response_time_ms=0.0,
+            assertions_passed=0,
             assertions_failed=0,
-            error=None,
+            error="Skipped: headless Chrome is not available on this server, so the UI steps were not executed.",
         )
