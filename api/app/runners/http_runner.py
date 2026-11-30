@@ -61,7 +61,8 @@ class HTTPTestRunner(BaseRunner):
                     url=full_url,
                     headers=headers if headers else None,
                     params=query_params if query_params else None,
-                    json=body if body and isinstance(body, (dict, list)) else None,
+                    # `body is not None` so an intentionally empty {} / [] body is still sent.
+                    json=body if body is not None and isinstance(body, (dict, list)) else None,
                     content=body if isinstance(body, str) else None,
                 )
                 elapsed_ms = (time.perf_counter() - start_time) * 1000.0
@@ -149,12 +150,20 @@ class HTTPTestRunner(BaseRunner):
         exp_val = assertion.expected_value
 
         if a_type == "status_code":
-            if actual_status == int(exp_val):
+            try:
+                expected_code = int(exp_val)
+            except (TypeError, ValueError):
+                return False, f"Assertion invalid: status_code expected value '{exp_val}' is not a number."
+            if actual_status == expected_code:
                 return True, ""
             return False, f"Assertion failed: expected status code {exp_val}, got {actual_status}."
 
         if a_type == "response_time_below":
-            if elapsed_ms < float(exp_val):
+            try:
+                limit_ms = float(exp_val)
+            except (TypeError, ValueError):
+                return False, f"Assertion invalid: response_time_below expected value '{exp_val}' is not a number."
+            if elapsed_ms < limit_ms:
                 return True, ""
             return False, f"Assertion failed: response time {elapsed_ms:.1f}ms exceeded limit {exp_val}ms."
 
@@ -165,35 +174,72 @@ class HTTPTestRunner(BaseRunner):
             return False, f"Assertion failed: header '{assertion.target}' was not present in response."
 
         if a_type in ("json_field_equals", "json_field_exists", "json_field_type"):
-            if not isinstance(body, dict):
-                return False, f"Assertion failed: response body is not a JSON object (got {type(body).__name__})."
+            if not isinstance(body, (dict, list)):
+                return False, f"Assertion failed: response body is not JSON (got {type(body).__name__})."
 
-            val = self._extract_json_field(body, assertion.target)
+            found, val = self._extract_json_field(body, assertion.target)
             if a_type == "json_field_exists":
-                if val is not None:
+                # A field that is present with a null value still exists.
+                if found:
                     return True, ""
                 return False, f"Assertion failed: field '{assertion.target}' not found in response JSON."
 
             if a_type == "json_field_equals":
-                if str(val) == str(exp_val):
+                if val == exp_val or str(val) == str(exp_val):
                     return True, ""
                 return False, f"Assertion failed: field '{assertion.target}' expected '{exp_val}', got '{val}'."
 
+            if not found:
+                return False, f"Assertion failed: field '{assertion.target}' not found in response JSON."
+
             if a_type == "json_field_type":
-                expected_type = str(exp_val).lower()
-                actual_type = type(val).__name__
-                if actual_type == expected_type:
+                # LLMs write JSON Schema names ("string", "integer"); compare in those terms
+                # instead of Python's ("str", "int"), which never matched before.
+                expected_type = self.TYPE_ALIASES.get(str(exp_val).lower(), str(exp_val).lower())
+                actual_type = self._json_type(val)
+                if actual_type == expected_type or (expected_type == "number" and actual_type == "integer"):
                     return True, ""
                 return False, f"Assertion failed: field '{assertion.target}' expected type '{expected_type}', got '{actual_type}'."
 
-        return True, ""
+        # Unknown assertion types used to pass silently.
+        return False, f"Assertion failed: unsupported assertion type '{a_type}'."
 
-    def _extract_json_field(self, data: dict, field_path: str) -> Any:
-        parts = field_path.split(".")
+    TYPE_ALIASES = {
+        "str": "string", "string": "string",
+        "int": "integer", "integer": "integer",
+        "float": "number", "number": "number", "double": "number",
+        "bool": "boolean", "boolean": "boolean",
+        "dict": "object", "object": "object",
+        "list": "array", "array": "array",
+        "none": "null", "null": "null", "nonetype": "null",
+    }
+
+    @staticmethod
+    def _json_type(val: Any) -> str:
+        if val is None:
+            return "null"
+        if isinstance(val, bool):
+            return "boolean"
+        if isinstance(val, int):
+            return "integer"
+        if isinstance(val, float):
+            return "number"
+        if isinstance(val, str):
+            return "string"
+        if isinstance(val, list):
+            return "array"
+        if isinstance(val, dict):
+            return "object"
+        return type(val).__name__
+
+    def _extract_json_field(self, data: Any, field_path: str) -> tuple[bool, Any]:
+        """Walks a dotted path (supports list indexes, e.g. ``items.0.id``). Returns (found, value)."""
         curr = data
-        for p in parts:
+        for p in field_path.split("."):
             if isinstance(curr, dict) and p in curr:
                 curr = curr[p]
+            elif isinstance(curr, list) and p.lstrip("-").isdigit() and -len(curr) <= int(p) < len(curr):
+                curr = curr[int(p)]
             else:
-                return None
-        return curr
+                return False, None
+        return True, curr

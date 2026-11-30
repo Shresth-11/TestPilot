@@ -64,7 +64,7 @@ export interface TestCase {
   expected_response_schema?: Record<string, any>;
   assertions: Assertion[];
   priority: 'low' | 'medium' | 'high';
-  status: 'generated_needs_review' | 'validated' | 'passed' | 'failed';
+  status: 'generated_needs_review' | 'validated' | 'passed' | 'failed' | 'skipped' | 'error';
   created_at: string;
   updated_at: string;
 }

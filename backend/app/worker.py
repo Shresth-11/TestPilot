@@ -12,8 +12,35 @@ from app.runners.selenium_runner import SeleniumTestRunner
 logger = logging.getLogger(__name__)
 
 
+# Strong references to in-flight runs: asyncio only keeps weak references to tasks,
+# so a fire-and-forget create_task() can be garbage-collected mid-run.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def schedule_test_run(run_id: str, base_url: str) -> None:
+    task = asyncio.create_task(execute_test_run(run_id, base_url))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
 async def execute_test_run(run_id: str, base_url: str) -> None:
-    """Executes a full test run in the background, updating run status and storing test results."""
+    """Executes a full test run, recording a failure on the run if anything crashes."""
+    try:
+        await _execute_test_run(run_id, base_url)
+    except Exception as err:
+        logger.exception(f"TestRun {run_id} crashed: {err}")
+        try:
+            async with AsyncSessionLocal() as db:
+                run = (await db.execute(select(TestRun).where(TestRun.id == run_id))).scalar_one_or_none()
+                if run and run.status in ("pending", "running"):
+                    run.status = "failed"
+                    run.completed_at = datetime.now(timezone.utc)
+                    await db.commit()
+        except Exception:
+            logger.exception(f"Could not mark TestRun {run_id} as failed")
+
+
+async def _execute_test_run(run_id: str, base_url: str) -> None:
     async with AsyncSessionLocal() as db:
         run_stmt = select(TestRun).where(TestRun.id == run_id)
         res = await db.execute(run_stmt)
@@ -56,6 +83,7 @@ async def execute_test_run(run_id: str, base_url: str) -> None:
                 test.status = "passed"
             elif result.status == "skipped":
                 skipped_count += 1
+                test.status = "skipped"
             else:
                 failed_count += 1
                 test.status = "failed"

@@ -1,4 +1,4 @@
-import asyncio
+import os
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +8,7 @@ from app.models import Project, TestCase, TestRun
 from app.runners.http_runner import HTTPTestRunner
 from app.runners.selenium_runner import SeleniumTestRunner
 from app.schemas import TestCaseResponse, TestExecutionResult, TestRunResponse
-from app.worker import execute_test_run
+from app.worker import execute_test_run, schedule_test_run
 
 router = APIRouter(tags=["Test Execution"])
 
@@ -35,8 +35,8 @@ async def run_single_test(test_id: str, db: AsyncSession = Depends(get_db)):
 
     result = await runner.run(tc_response, base_url)
 
-    # Update status on test case
-    tc.status = result.status
+    # Update status on test case ("error" results count as failures in the UI)
+    tc.status = "failed" if result.status == "error" else result.status
     await db.commit()
 
     return result
@@ -67,17 +67,25 @@ async def run_project_tests(project_id: str, db: AsyncSession = Depends(get_db))
     await db.refresh(test_run)
 
     # Launch non-blocking background task
-    asyncio.create_task(execute_test_run(test_run.id, base_url))
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        # Serverless functions are frozen once the response is sent, so a background task
+        # would leave the run "pending" forever. Run it inline there instead.
+        await execute_test_run(test_run.id, base_url)
+        await db.refresh(test_run)
+    else:
+        schedule_test_run(test_run.id, base_url)
 
     return TestRunResponse(
         id=test_run.id,
         project_id=test_run.project_id,
         status=test_run.status,
         total_tests=test_run.total_tests,
-        passed=0,
-        failed=0,
-        skipped=0,
-        duration_ms=0.0,
+        passed=test_run.passed or 0,
+        failed=test_run.failed or 0,
+        skipped=test_run.skipped or 0,
+        duration_ms=test_run.duration_ms or 0.0,
+        started_at=test_run.started_at,
+        completed_at=test_run.completed_at,
         created_at=test_run.created_at,
         results=[],
     )

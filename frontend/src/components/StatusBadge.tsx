@@ -28,6 +28,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ type, value }) => {
     const statusColors: Record<string, string> = {
       passed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       failed: 'bg-rose-50 text-rose-700 border-rose-200',
+      error: 'bg-rose-50 text-rose-700 border-rose-200',
       skipped: 'bg-slate-100 text-slate-600 border-slate-200',
       generated_needs_review: 'bg-amber-50 text-amber-700 border-amber-200',
       validated: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -39,7 +40,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ type, value }) => {
     const label = val === 'generated_needs_review' ? 'Needs Review' : value;
     return (
       <span className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${style} font-sans inline-flex items-center space-x-1.5 shadow-2xs`}>
-        <span className={`w-1.5 h-1.5 rounded-full ${val === 'passed' ? 'bg-emerald-500' : val === 'failed' ? 'bg-rose-500' : 'bg-amber-500'}`}></span>
+        <span className={`w-1.5 h-1.5 rounded-full ${val === 'passed' || val === 'completed' ? 'bg-emerald-500' : val === 'failed' || val === 'error' ? 'bg-rose-500' : val === 'skipped' ? 'bg-slate-400' : 'bg-amber-500'}`}></span>
         <span className="capitalize">{label}</span>
       </span>
     );
@@ -51,6 +52,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ type, value }) => {
       negative: 'bg-rose-50 text-rose-700 border-rose-200',
       edge: 'bg-amber-50 text-amber-700 border-amber-200',
       security: 'bg-purple-50 text-purple-700 border-purple-200',
+      ui: 'bg-teal-50 text-teal-700 border-teal-200',
     };
     const style = categoryColors[val] || 'bg-slate-100 text-slate-700 border-slate-200';
     return (

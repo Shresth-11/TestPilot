@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { APIEndpoint, CoverageMetrics, Project, TestCase, TestRun } from './types';
-import { api } from './services/api';
+import { api, offlineDemoMode } from './services/api';
 import { Navbar } from './components/Navbar';
 import { Sidebar, TabType } from './components/Sidebar';
 import { Modal } from './components/Modal';
@@ -53,6 +53,12 @@ export const App: React.FC = () => {
     try {
       const data = await api.getProjects();
       setProjects(data);
+      if (offlineDemoMode) {
+        setNotification({
+          type: 'error',
+          message: 'Backend not reachable: showing offline demo data. Changes stay in this browser and test runs are simulated.',
+        });
+      }
       if (data.length > 0) {
         if (!activeProject || !data.some((p) => p.id === activeProject.id)) {
           setActiveProject(data[0]);
@@ -227,13 +233,16 @@ export const App: React.FC = () => {
   const handleRunSuite = async () => {
     if (!activeProject) return;
     try {
-      const run = await api.runProjectSuite(activeProject.id);
-      await fetchProjectData(activeProject.id);
       setActiveTab('runs');
-      fetchRunDetails(run.id);
+      const run = await api.runProjectSuite(activeProject.id, (progress) => setActiveRun(progress));
+      await fetchProjectData(activeProject.id);
+      await fetchRunDetails(run.id);
+      const finished = run.status === 'completed' || run.status === 'failed';
       setNotification({
-        type: 'success',
-        message: `Executed full test suite (${run.total_tests} tests in ${run.duration_ms.toFixed(0)}ms)`,
+        type: run.failed > 0 || !finished ? 'error' : 'success',
+        message: finished
+          ? `Suite finished: ${run.passed} passed, ${run.failed} failed, ${run.skipped} skipped of ${run.total_tests} (${run.duration_ms.toFixed(0)}ms)`
+          : `Suite is still running (${run.status}); check the Runs tab for results.`,
       });
     } catch (err: any) {
       setNotification({ type: 'error', message: `Suite execution failed: ${err.message}` });

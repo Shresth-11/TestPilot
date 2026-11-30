@@ -46,7 +46,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,  # no cookies are used; "*" + credentials is rejected by browsers
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -55,7 +55,11 @@ app.add_middleware(
 @app.exception_handler(Exception)
 async def custom_exception_handler(request: Request, exc: Exception):
     status_code = getattr(exc, "status_code", status.HTTP_500_INTERNAL_SERVER_ERROR)
-    detail = getattr(exc, "detail", str(exc))
+    detail = getattr(exc, "detail", None)
+    if detail is None:
+        # Don't leak internal exception text (SQL, file paths) to API clients.
+        logger.exception(f"Unhandled error on {request.method} {request.url.path}")
+        detail = "An unexpected error occurred."
 
     error_code = "INTERNAL_SERVER_ERROR"
     if status_code == 404:

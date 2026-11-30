@@ -26,7 +26,8 @@ class OpenAPIParser:
         if not isinstance(self.doc, dict):
             raise ValueError("Invalid OpenAPI document: Root structure must be a JSON object.")
 
-        version = self.doc.get("openapi", "")
+        # YAML parses `openapi: 3.0` as a float, which crashed .startswith with a 500.
+        version = str(self.doc.get("openapi", ""))
         if not version.startswith("3."):
             raise ValueError(f"Unsupported OpenAPI version '{version}'. TestPilot supports OpenAPI 3.x specifications.")
 
@@ -34,7 +35,8 @@ class OpenAPIParser:
         """Resolves internal JSON pointer references like '#/components/schemas/User'."""
         if not ref_path.startswith("#/"):
             return {}
-        parts = ref_path.lstrip("#/").split("/")
+        # JSON Pointer escapes: ~1 is "/", ~0 is "~".
+        parts = [p.replace("~1", "/").replace("~0", "~") for p in ref_path[2:].split("/")]
         current = self.doc
         for part in parts:
             if isinstance(current, dict) and part in current:
@@ -43,23 +45,31 @@ class OpenAPIParser:
                 return {}
         return current if isinstance(current, dict) else {}
 
-    def _dereference(self, schema_or_ref: dict[str, Any] | None) -> dict[str, Any]:
-        """Deep dereference of `$ref` pointers within schema dictionaries."""
+    def _dereference(self, schema_or_ref: dict[str, Any] | None, _seen: frozenset = frozenset()) -> dict[str, Any]:
+        """Deep dereference of `$ref` pointers within schema dictionaries.
+
+        Self-referencing schemas (a Category with `children: [$ref Category]`) used to recurse
+        forever and crash the upload with a RecursionError; a ref already on the current path
+        is now left as a `$ref` stub instead.
+        """
         if not schema_or_ref or not isinstance(schema_or_ref, dict):
             return {}
 
         if "$ref" in schema_or_ref:
-            resolved = self._resolve_ref(schema_or_ref["$ref"])
+            ref = schema_or_ref["$ref"]
+            if ref in _seen:
+                return {"$ref": ref}
+            resolved = self._resolve_ref(ref)
             # Merge resolved attributes while giving precedence to local inline keys
             merged = {**resolved, **{k: v for k, v in schema_or_ref.items() if k != "$ref"}}
-            return self._dereference(merged)
+            return self._dereference(merged, _seen | {ref})
 
         result = {}
         for key, value in schema_or_ref.items():
             if isinstance(value, dict):
-                result[key] = self._dereference(value)
+                result[key] = self._dereference(value, _seen)
             elif isinstance(value, list):
-                result[key] = [self._dereference(item) if isinstance(item, dict) else item for item in value]
+                result[key] = [self._dereference(item, _seen) if isinstance(item, dict) else item for item in value]
             else:
                 result[key] = value
         return result
@@ -106,9 +116,15 @@ class OpenAPIParser:
         description = operation.get("description")
 
         # Parse parameters
-        all_raw_params = list(common_params) + operation.get("parameters", [])
-        parameters: list[APIParameter] = []
+        all_raw_params = list(common_params or []) + list(operation.get("parameters", []) or [])
+        # Operation-level parameters override path-level ones with the same name + location.
+        by_key: dict[tuple, dict[str, Any]] = {}
         for raw_p in all_raw_params:
+            deref = self._dereference(raw_p)
+            if deref.get("name"):
+                by_key[(deref["name"], deref.get("in", "query"))] = deref
+        parameters: list[APIParameter] = []
+        for raw_p in by_key.values():
             deref_p = self._dereference(raw_p)
             if not deref_p.get("name"):
                 continue
@@ -133,11 +149,12 @@ class OpenAPIParser:
         if raw_body:
             deref_body = self._dereference(raw_body)
             content = deref_body.get("content", {})
-            json_content = content.get("application/json") or next(iter(content.values()), None)
+            content_type = "application/json" if "application/json" in content else next(iter(content), "application/json")
+            json_content = content.get(content_type)
             if json_content and isinstance(json_content, dict):
                 body_schema = self._dereference(json_content.get("schema", {}))
                 request_body_obj = RequestSchema(
-                    content_type="application/json",
+                    content_type=content_type,
                     schema_def=body_schema,
                     example=json_content.get("example"),
                 )
@@ -148,9 +165,14 @@ class OpenAPIParser:
         if isinstance(raw_responses, dict):
             for code_str, resp_item in raw_responses.items():
                 deref_resp = self._dereference(resp_item)
-                code = 200
+                code_str = str(code_str)
                 if code_str.isdigit():
                     code = int(code_str)
+                elif len(code_str) == 3 and code_str[0].isdigit() and code_str[1:].upper() == "XX":
+                    code = int(code_str[0]) * 100  # "2XX" -> 200
+                else:
+                    # "default" used to become 200 and overwrite the real 200 response.
+                    continue
 
                 resp_content = deref_resp.get("content", {})
                 resp_schema_def = {}

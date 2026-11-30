@@ -15,25 +15,38 @@ class CoverageCalculator:
             return CoverageMetrics()
 
         # Endpoint coverage
-        tested_endpoint_ids = {t.endpoint_id for t in test_cases if t.endpoint_id}
+        endpoint_ids = {e.id for e in endpoints}
+        tested_endpoint_ids = {t.endpoint_id for t in test_cases if t.endpoint_id in endpoint_ids}
         tested_endpoints = len(tested_endpoint_ids)
         endpoint_pct = (tested_endpoints / total_endpoints) * 100.0
 
         # Method coverage
         all_methods = {(e.path, e.method.upper()) for e in endpoints}
+        ep_by_id = {e.id: e for e in endpoints}
         tested_methods = {(t.endpoint_path, t.method.upper()) for t in test_cases}
+        tested_methods |= {
+            (ep_by_id[t.endpoint_id].path, ep_by_id[t.endpoint_id].method.upper())
+            for t in test_cases
+            if t.endpoint_id in ep_by_id
+        }
         total_methods = len(all_methods)
         covered_methods = len(all_methods.intersection(tested_methods))
         method_pct = (covered_methods / total_methods * 100.0) if total_methods > 0 else 0.0
 
-        # Parameter coverage
-        total_params = sum(len(e.parameters or []) for e in endpoints)
-        tested_param_names = set()
+        # Parameter coverage: a spec parameter counts once it is exercised by a test on its endpoint.
+        spec_params = {
+            (e.id, p.get("name"))
+            for e in endpoints
+            for p in (e.parameters or [])
+            if isinstance(p, dict) and p.get("name")
+        }
+        total_params = len(spec_params)
+        exercised = set()
         for t in test_cases:
-            if t.query_params:
-                tested_param_names.update(t.query_params.keys())
-            if t.path_params:
-                tested_param_names.update(t.path_params.keys())
+            for names in (t.query_params or {}, t.path_params or {}, t.headers or {}):
+                for name in names:
+                    exercised.add((t.endpoint_id, name))
+        tested_param_names = spec_params & exercised
 
         param_pct = (len(tested_param_names) / total_params * 100.0) if total_params > 0 else 100.0
 

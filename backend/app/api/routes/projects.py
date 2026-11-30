@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Project
-from app.schemas import ProjectCreate, ProjectResponse
+from app.schemas import ProjectCreate, ProjectResponse, ProjectUpdate
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -49,3 +49,18 @@ async def delete_project(project_id: str, db: AsyncSession = Depends(get_db)):
     await db.delete(project)
     await db.commit()
     return None
+
+
+@router.patch("/{project_id}", response_model=ProjectResponse)
+async def update_project(project_id: str, payload: ProjectUpdate, db: AsyncSession = Depends(get_db)):
+    """Edit a workspace. The dashboard's edit form had no backend route and only changed local state."""
+    stmt = select(Project).where(Project.id == project_id)
+    res = await db.execute(stmt)
+    project = res.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project with ID '{project_id}' not found.")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(project, field, val)
+    await db.commit()
+    await db.refresh(project)
+    return project

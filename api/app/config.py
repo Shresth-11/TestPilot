@@ -11,11 +11,9 @@ class Settings:
     OPENAI_MODEL: str = os.getenv("OPENAI_MODEL") or "gpt-4o"
     OPENAI_BASE_URL: str = os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
 
-    ALLOW_LOCAL_TARGETS: bool = (
-        os.getenv("ALLOW_LOCAL_TARGETS", "true").lower() in ("true", "1", "yes")
-        if os.getenv("ALLOW_LOCAL_TARGETS")
-        else True
-    )
+    # Off by default: a public deployment must not let users point the runner at
+    # internal hosts. Set ALLOW_LOCAL_TARGETS=true for local development (make dev-backend does).
+    ALLOW_LOCAL_TARGETS: bool = os.getenv("ALLOW_LOCAL_TARGETS", "false").lower() in ("true", "1", "yes")
     MAX_UPLOAD_SIZE_MB: int = (
         int(os.getenv("MAX_UPLOAD_SIZE_MB"))
         if os.getenv("MAX_UPLOAD_SIZE_MB") and os.getenv("MAX_UPLOAD_SIZE_MB").isdigit()
